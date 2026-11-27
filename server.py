@@ -9,12 +9,9 @@ import mimetypes
 import os
 import re
 import secrets
-import smtplib
-import ssl
 import traceback
 import uuid
 from datetime import date, datetime, time, timedelta
-from email.message import EmailMessage
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -60,16 +57,6 @@ DB_PASSWORD = os.getenv("SIAP_DB_PASSWORD", "")
 DB_NAME = os.getenv("SIAP_DB_NAME", "siap_db")
 APP_HOST = os.getenv("SIAP_APP_HOST", "127.0.0.1")
 APP_PORT = int(os.getenv("SIAP_APP_PORT", "8000"))
-SMTP_HOST = os.getenv("SIAP_SMTP_HOST", "").strip()
-SMTP_PORT = int(os.getenv("SIAP_SMTP_PORT", "587"))
-SMTP_USERNAME = os.getenv("SIAP_SMTP_USERNAME", "").strip()
-SMTP_PASSWORD = os.getenv("SIAP_SMTP_PASSWORD", "")
-SMTP_FROM = os.getenv("SIAP_SMTP_FROM", "").strip() or SMTP_USERNAME
-SMTP_USE_SSL = os.getenv("SIAP_SMTP_USE_SSL", "false").strip().lower() == "true"
-SMTP_STARTTLS = os.getenv("SIAP_SMTP_STARTTLS", "true").strip().lower() == "true"
-EMAIL_CODE_TTL_MINUTES = 15
-EMAIL_CODE_RESEND_SECONDS = 60
-EMAIL_CODE_MAX_ATTEMPTS = 5
 
 if not re.fullmatch(r"[A-Za-z0-9_]+", DB_NAME):
     raise SystemExit("SIAP_DB_NAME aceita apenas letras, números e underscore.")
@@ -109,17 +96,7 @@ def initialize_database() -> None:
             )
         cursor.execute("SHOW COLUMNS FROM users")
         user_columns = {row[0] for row in cursor.fetchall()}
-        missing_profile = {
-            "phone",
-            "sms_alerts",
-            "avatar_data",
-            "email_verified",
-            "verification_code_salt",
-            "verification_code_hash",
-            "verification_expires_at",
-            "verification_sent_at",
-            "verification_attempts",
-        } - user_columns
+        missing_profile = {"phone", "sms_alerts", "avatar_data"} - user_columns
         if missing_profile:
             raise SystemExit(
                 "O banco do CALÊ ainda não tem os campos de perfil. Execute "
@@ -139,6 +116,15 @@ def is_common_password(password: str) -> bool:
     return (
         password.strip().casefold() in COMMON_PASSWORDS
         or (len(password) >= 8 and len(set(password)) == 1)
+    )
+
+
+def is_strong_password(password: str) -> bool:
+    return (
+        len(password) >= 9
+        and any(character.isalpha() for character in password)
+        and any(character.isdigit() for character in password)
+        and any(not character.isalnum() and not character.isspace() for character in password)
     )
 
 
@@ -187,49 +173,6 @@ def normalize_phone(value: object) -> str | None:
     if not re.fullmatch(r"\+[1-9]\d{7,14}", phone):
         raise ApiError(400, "Informe o telefone com código do país, por exemplo +55 31 99999-9999.")
     return phone
-
-
-def smtp_is_configured() -> bool:
-    return bool(SMTP_HOST and SMTP_FROM and SMTP_PORT and (bool(SMTP_USERNAME) == bool(SMTP_PASSWORD)))
-
-
-def make_email_code() -> tuple[str, str, str, datetime]:
-    code = f"{secrets.randbelow(100_000_000):08d}"
-    salt = secrets.token_bytes(16).hex()
-    digest = password_digest(code, salt)
-    expires_at = datetime.utcnow() + timedelta(minutes=EMAIL_CODE_TTL_MINUTES)
-    return code, salt, digest, expires_at
-
-
-def send_verification_email(email: str, name: str, code: str) -> None:
-    if not smtp_is_configured():
-        raise ApiError(
-            503,
-            "A confirmação por e-mail ainda não foi configurada. Defina as variáveis SMTP no arquivo .env.",
-        )
-    message = EmailMessage()
-    message["Subject"] = "Confirme seu e-mail no CALÊ"
-    message["From"] = SMTP_FROM
-    message["To"] = email
-    message.set_content(
-        f"Olá, {name}!\n\nSeu código para confirmar o e-mail no CALÊ é: {code}\n\n"
-        f"Ele expira em {EMAIL_CODE_TTL_MINUTES} minutos. Se você não pediu esse cadastro, ignore esta mensagem."
-    )
-    try:
-        smtp_class = smtplib.SMTP_SSL if SMTP_USE_SSL else smtplib.SMTP
-        with smtp_class(SMTP_HOST, SMTP_PORT, timeout=20) as smtp:
-            if SMTP_USE_SSL:
-                smtp.ehlo()
-            elif SMTP_STARTTLS:
-                smtp.ehlo()
-                smtp.starttls(context=ssl.create_default_context())
-                smtp.ehlo()
-            if SMTP_USERNAME:
-                smtp.login(SMTP_USERNAME, SMTP_PASSWORD)
-            smtp.send_message(message)
-    except (OSError, smtplib.SMTPException) as exc:
-        print(f"Falha ao enviar confirmação de e-mail: {type(exc).__name__}")
-        raise ApiError(503, "Não foi possível enviar o código agora. Confira a configuração de e-mail e tente novamente.") from exc
 
 
 def serialize_task(row: dict) -> dict:
@@ -416,99 +359,45 @@ class SIAPHandler(BaseHTTPRequestHandler):
             raise ApiError(400, "Informe um nome com até 120 caracteres.")
         if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email) or len(email) > 190:
             raise ApiError(400, "Informe um e-mail válido.")
-        if len(password) < 8 or len(password) > 128:
-            raise ApiError(400, "A senha deve ter entre 8 e 128 caracteres.")
+        if len(password) > 128 or not is_strong_password(password):
+            raise ApiError(400, "A senha deve ter pelo menos 9 caracteres, letras, números e um símbolo.")
         if is_common_password(password):
-            raise ApiError(400, "Essa senha é muito comum ou repetitiva. Escolha uma frase mais longa e exclusiva.")
-        if not smtp_is_configured():
-            raise ApiError(
-                503,
-                "A confirmação por e-mail ainda não foi configurada. Defina as variáveis SMTP no arquivo .env.",
-            )
-        code, code_salt, code_hash, expires_at = make_email_code()
+            raise ApiError(400, "Essa senha é muito comum ou repetitiva. Escolha outra.")
         connection = db_connect()
         try:
             cursor = connection.cursor(dictionary=True)
-            cursor.execute(
-                "SELECT id, name, email_verified, verification_sent_at FROM users WHERE email = %s",
-                (email,),
-            )
-            existing = cursor.fetchone()
-            if existing and existing["email_verified"]:
+            cursor.execute("SELECT id FROM users WHERE email = %s", (email,))
+            if cursor.fetchone():
                 raise ApiError(409, "Este e-mail já possui uma conta. Entre nela.")
-            if existing:
-                raise ApiError(
-                    409,
-                    "Já existe um cadastro pendente para este e-mail. Entre com a senha escolhida para confirmar ou reenviar o código.",
-                )
-            else:
-                now = datetime.utcnow()
-                salt = secrets.token_bytes(16).hex()
-                digest = password_digest(password, salt)
-                try:
-                    cursor.execute(
-                        """INSERT INTO users
-                           (name, email, password_salt, password_hash, email_verified,
-                            verification_code_salt, verification_code_hash, verification_expires_at,
-                            verification_sent_at, verification_attempts)
-                           VALUES (%s, %s, %s, %s, 0, %s, %s, %s, %s, 0)""",
-                        (name, email, salt, digest, code_salt, code_hash, expires_at, now),
-                    )
-                except IntegrityError as exc:
-                    connection.rollback()
-                    raise ApiError(409, "Este e-mail já possui uma conta. Entre nela.") from exc
-                send_name = name
-            connection.commit()
-            cursor.close()
-            send_verification_email(email, send_name, code)
-            self.send_json(202, {"verificationRequired": True, "email": email})
-        except ApiError:
-            raise
-        finally:
-            connection.close()
-
-    def route_verify_email(self) -> None:
-        data = self.read_json()
-        email = str(data.get("email", "")).strip().lower()
-        code = str(data.get("code", "")).strip()
-        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email) or not re.fullmatch(r"\d{8}", code):
-            raise ApiError(400, "Informe o e-mail e o código de 8 dígitos recebido.")
-        connection = db_connect()
-        try:
-            cursor = connection.cursor(dictionary=True)
-            cursor.execute(
-                """SELECT id, name, email, phone, sms_alerts, avatar_data,
-                          password_hash, email_verified, verification_code_salt,
-                          verification_code_hash, verification_expires_at, verification_attempts
-                   FROM users WHERE email = %s FOR UPDATE""",
-                (email,),
-            )
-            user = cursor.fetchone()
-            if not user or user["email_verified"] or not user["verification_code_hash"]:
-                raise ApiError(400, "E-mail ou código inválido.")
-            if user["verification_attempts"] >= EMAIL_CODE_MAX_ATTEMPTS:
-                raise ApiError(429, "Este código atingiu o limite de tentativas. Solicite outro.")
-            if not user["verification_expires_at"] or user["verification_expires_at"] < datetime.utcnow():
-                raise ApiError(410, "O código expirou. Solicite um novo código.")
-            supplied_hash = password_digest(code, user["verification_code_salt"])
-            if not hmac.compare_digest(supplied_hash, user["verification_code_hash"]):
+            salt = secrets.token_bytes(16).hex()
+            digest = password_digest(password, salt)
+            try:
                 cursor.execute(
-                    "UPDATE users SET verification_attempts = verification_attempts + 1 WHERE id = %s",
-                    (user["id"],),
+                    """INSERT INTO users (name, email, password_salt, password_hash)
+                       VALUES (%s, %s, %s, %s)""",
+                    (name, email, salt, digest),
                 )
-                connection.commit()
-                raise ApiError(400, "Código incorreto. Confira a mensagem e tente novamente.")
-            cursor.execute(
-                """UPDATE users SET email_verified = 1, verification_code_salt = NULL,
-                   verification_code_hash = NULL, verification_expires_at = NULL,
-                   verification_sent_at = NULL, verification_attempts = 0 WHERE id = %s""",
-                (user["id"],),
-            )
+            except IntegrityError as exc:
+                connection.rollback()
+                raise ApiError(409, "Este e-mail já possui uma conta. Entre nela.") from exc
+            user_id = int(cursor.lastrowid)
             connection.commit()
-            cookie, _ = self.issue_session(connection, user["id"])
-            user["email_verified"] = True
-            self.send_json(200, {"user": public_user(user)}, (("Set-Cookie", cookie),))
             cursor.close()
+            cookie, _ = self.issue_session(connection, user_id)
+            created_user = {
+                "id": user_id,
+                "name": name,
+                "email": email,
+                "phone": None,
+                "sms_alerts": False,
+                "avatar_data": None,
+                "password_hash": digest,
+            }
+            self.send_json(
+                201,
+                {"user": public_user(created_user)},
+                (("Set-Cookie", cookie),),
+            )
         finally:
             connection.close()
 
@@ -520,7 +409,7 @@ class SIAPHandler(BaseHTTPRequestHandler):
         try:
             cursor = connection.cursor(dictionary=True)
             cursor.execute(
-                "SELECT id, name, email, phone, sms_alerts, avatar_data, password_salt, password_hash, email_verified FROM users WHERE email = %s",
+                "SELECT id, name, email, phone, sms_alerts, avatar_data, password_salt, password_hash FROM users WHERE email = %s",
                 (email,),
             )
             user = cursor.fetchone()
@@ -532,47 +421,9 @@ class SIAPHandler(BaseHTTPRequestHandler):
                 password_digest(password, user["password_salt"]), user["password_hash"]
             ):
                 raise ApiError(401, "A senha está incorreta.")
-            if not user["email_verified"]:
-                raise ApiError(403, "Confirme seu e-mail antes de entrar.")
             cookie, _ = self.issue_session(connection, user["id"])
             self.send_json(200, {"user": public_user(user)}, (("Set-Cookie", cookie),))
             cursor.close()
-        finally:
-            connection.close()
-
-    def route_resend_verification(self) -> None:
-        data = self.read_json()
-        email = str(data.get("email", "")).strip().lower()
-        if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email) or len(email) > 190:
-            raise ApiError(400, "Informe um e-mail válido.")
-        connection = db_connect()
-        try:
-            cursor = connection.cursor(dictionary=True)
-            cursor.execute(
-                "SELECT id, name, email_verified, verification_sent_at FROM users WHERE email = %s",
-                (email,),
-            )
-            user = cursor.fetchone()
-            if not user or user["email_verified"]:
-                self.send_json(200, {"ok": True, "message": "Se houver um cadastro pendente, enviaremos um novo código."})
-                cursor.close()
-                return
-            now = datetime.utcnow()
-            if user["verification_sent_at"]:
-                elapsed = (now - user["verification_sent_at"]).total_seconds()
-                if elapsed < EMAIL_CODE_RESEND_SECONDS:
-                    raise ApiError(429, "Aguarde um minuto antes de solicitar outro código.")
-            code, salt, digest, expires_at = make_email_code()
-            cursor.execute(
-                """UPDATE users SET verification_code_salt = %s, verification_code_hash = %s,
-                   verification_expires_at = %s, verification_sent_at = %s, verification_attempts = 0
-                   WHERE id = %s""",
-                (salt, digest, expires_at, now, user["id"]),
-            )
-            connection.commit()
-            cursor.close()
-            send_verification_email(email, user["name"], code)
-            self.send_json(200, {"ok": True, "message": "Se houver um cadastro pendente, enviaremos um novo código."})
         finally:
             connection.close()
 
@@ -622,8 +473,8 @@ class SIAPHandler(BaseHTTPRequestHandler):
         new_password = data.get("newPassword")
         if not isinstance(current_password, str) or not isinstance(new_password, str):
             raise ApiError(400, "Preencha a senha atual e a nova senha.")
-        if len(new_password) < 8 or len(new_password) > 128:
-            raise ApiError(400, "A nova senha deve ter entre 8 e 128 caracteres.")
+        if len(new_password) > 128 or not is_strong_password(new_password):
+            raise ApiError(400, "A nova senha deve ter pelo menos 9 caracteres, letras, números e um símbolo.")
         if is_common_password(new_password):
             raise ApiError(400, "Essa senha é muito comum ou repetitiva. Escolha uma frase mais longa e exclusiva.")
 
@@ -810,8 +661,6 @@ class SIAPHandler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         routes = {
             "/api/register": self.route_register,
-            "/api/verify-email": self.route_verify_email,
-            "/api/resend-verification": self.route_resend_verification,
             "/api/login": self.route_login,
             "/api/logout": self.route_logout,
             "/api/account/password": self.route_change_password,
