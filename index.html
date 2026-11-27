@@ -71,10 +71,10 @@
       <div class="panel-head"><div><h3>Alterar senha</h3><p>Confirme sua senha atual para continuar</p></div></div>
       <form id="passwordForm" class="account-form">
         <label for="currentPassword">Senha atual</label><input id="currentPassword" type="password" autocomplete="current-password" required>
-        <label for="newPassword">Nova senha</label><input id="newPassword" type="password" minlength="8" maxlength="128" autocomplete="new-password" required>
-        <div class="password-strength" id="accountPasswordStrength"><div class="password-strength-track" id="accountPasswordMeter" role="meter" aria-label="Força estimada da senha" aria-valuemin="0" aria-valuemax="5" aria-valuenow="0"><span id="accountPasswordBar"></span></div><p class="password-strength-copy"><b id="accountPasswordLabel">Digite uma senha</b><span id="accountPasswordHint">A força é estimada pelo comprimento e por padrões comuns.</span></p></div>
-        <label for="confirmPassword">Confirmar nova senha</label><input id="confirmPassword" type="password" minlength="8" maxlength="128" autocomplete="new-password" required>
-        <p class="account-note">Use pelo menos 8 caracteres. Uma frase exclusiva com 15 ou mais caracteres tende a ser mais forte; não é necessário misturar tipos de caracteres.</p>
+        <label for="newPassword">Nova senha</label><input id="newPassword" type="password" minlength="9" maxlength="128" autocomplete="new-password" required>
+        <div class="password-strength" id="accountPasswordStrength"><div class="password-strength-track" id="accountPasswordMeter" role="meter" aria-label="Força estimada da senha" aria-valuemin="0" aria-valuemax="5" aria-valuenow="0"><span id="accountPasswordBar"></span></div><p class="password-strength-copy"><b id="accountPasswordLabel">Digite uma senha</b><span id="accountPasswordHint">Use pelo menos 9 caracteres, com letras, números e símbolos.</span></p></div>
+        <label for="confirmPassword">Confirmar nova senha</label><input id="confirmPassword" type="password" minlength="9" maxlength="128" autocomplete="new-password" required>
+        <p class="account-note">Use pelo menos 9 caracteres, com letras, números e pelo menos um símbolo.</p>
         <div class="account-error" id="passwordError" role="status"></div>
         <button class="primary" id="passwordSaveButton" type="submit">Atualizar senha</button>
       </form>
@@ -93,8 +93,8 @@
 <label for="authEmail">E-mail</label><input id="authEmail" type="email" required autocomplete="email" placeholder="voce@exemplo.com">
 <label for="authPassword">Senha</label><input id="authPassword" type="password" required minlength="4" maxlength="128" autocomplete="current-password" placeholder="Sua senha">
 <div class="password-strength hidden" id="signupPasswordStrength"><div class="password-strength-track" id="signupPasswordMeter" role="meter" aria-label="Força estimada da senha" aria-valuemin="0" aria-valuemax="5" aria-valuenow="0"><span id="signupPasswordBar"></span></div><p class="password-strength-copy"><b id="signupPasswordLabel">Digite uma senha</b><span id="signupPasswordHint">Prefira uma frase longa e exclusiva.</span></p></div>
-<div class="auth-error" id="authError" role="status"></div><button class="secondary resend-login hidden" id="resendLoginVerification" type="button">Reenviar código de confirmação</button><button class="primary full" id="authSubmit" type="submit">Entrar</button></form>
-<form id="verifyEmailForm" class="hidden verify-email-form"><p id="verifyEmailInfo" class="verify-email-info"></p><label for="verifyEmailAddress">E-mail</label><input id="verifyEmailAddress" type="email" readonly><label for="verifyEmailCode">Código de confirmação</label><input id="verifyEmailCode" type="text" inputmode="numeric" pattern="[0-9]{8}" maxlength="8" autocomplete="one-time-code" placeholder="00000000" required><div class="auth-error" id="verifyEmailError" role="status"></div><button class="primary full" id="verifyEmailSubmit" type="submit">Confirmar e-mail</button><button class="secondary resend-code" id="resendVerification" type="button">Enviar outro código</button><button class="auth-switch" id="backToAuth" type="button">Voltar ao login</button></form>
+<div class="auth-error" id="authError" role="status"></div><button class="primary full" id="authSubmit" type="submit">Entrar</button></form>
+
 <button class="auth-switch" id="authSwitch" type="button">Ainda não tem conta? Criar cadastro</button>
 <p class="note" id="authNote">A conta e os compromissos são salvos no banco MySQL configurado para o CALÊ.</p>
 </div></div>
