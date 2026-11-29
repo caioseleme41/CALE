@@ -1,0 +1,8 @@
+.env
+.venv/
+__pycache__/
+*.py[cod]
+*.log
+SIAP-Workbench-connection.json
+github-upload/
+SIAP-GitHub.zip
